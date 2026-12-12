@@ -26,4 +26,4 @@ Voir aussi `AGENTS.md`, `UPDATE.md` et `TAURI_PLUGIN_REVIEW.md` pour les contrai
 
 ## Audit Desktop — décembre 2026
 
-Voir [DESKTOP-PERFORMANCE-ROADMAP.md](DESKTOP-PERFORMANCE-ROADMAP.md) pour les tickets, références et priorités de démarrage, monitoring, overlay, Dock, CI et Bun.
+Voir [DESKTOP-PERFORMANCE-ROADMAP.md](DESKTOP-PERFORMANCE-ROADMAP.md) pour les tickets, références et priorités de démarrage, monitoring, overlay, Dock et CI.
