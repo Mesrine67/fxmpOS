@@ -23,3 +23,7 @@ Cette liste suit les travaux non encore validés. Elle n'indique pas qu'une fonc
 - [ ] Vérifier en conditions réelles l'overlay, les réglages persistants, les notifications et les mesures système sans étendre les permissions ni transmettre de données locales.
 
 Voir aussi `AGENTS.md`, `UPDATE.md` et `TAURI_PLUGIN_REVIEW.md` pour les contraintes détaillées du projet.
+
+## Audit Desktop — décembre 2026
+
+Voir [DESKTOP-PERFORMANCE-ROADMAP.md](DESKTOP-PERFORMANCE-ROADMAP.md) pour les tickets, références et priorités de démarrage, monitoring, overlay, Dock, CI et Bun.
