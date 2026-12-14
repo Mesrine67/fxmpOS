@@ -3,13 +3,13 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_store::StoreExt;
 
+#[cfg(any(windows, test))]
+use std::sync::mpsc;
 #[cfg(windows)]
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
-#[cfg(any(windows, test))]
-use std::sync::mpsc;
 
 #[cfg(any(windows, test))]
 fn spawn_ordered_worker<T: Send + 'static>(
@@ -177,7 +177,9 @@ fn handle_shortcut(
         return;
     };
     let result = match action {
-        ShortcutAction::Show => configure_monitor(&app).and_then(|_| tauri_plugin_dock::api::show()),
+        ShortcutAction::Show => {
+            configure_monitor(&app).and_then(|_| tauri_plugin_dock::api::show())
+        }
         ShortcutAction::Hide => tauri_plugin_dock::api::hide(),
         ShortcutAction::Toggle => {
             configure_monitor(&app).and_then(|_| tauri_plugin_dock::api::toggle())
@@ -210,6 +212,12 @@ pub fn set_dock_shortcut(
                 "Impossible de remplacer l'ancien raccourci : {error}"
             ));
         }
+    }
+    // Unregistering the old shortcut can suppress its physical release.
+    // End the previous hold in the same FIFO before using the replacement.
+    #[cfg(windows)]
+    if !current.is_empty() {
+        enqueue_shortcut(&app, tauri_plugin_global_shortcut::ShortcutState::Released);
     }
     *current = shortcut;
     Ok(())
