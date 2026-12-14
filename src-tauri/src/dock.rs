@@ -4,6 +4,75 @@ use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_store::StoreExt;
 
 #[cfg(windows)]
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+#[cfg(any(windows, test))]
+use std::sync::mpsc;
+
+#[cfg(any(windows, test))]
+fn spawn_ordered_worker<T: Send + 'static>(
+    mut handle: impl FnMut(T) + Send + 'static,
+) -> std::io::Result<mpsc::Sender<T>> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("dock-shortcuts".into())
+        .spawn(move || {
+            for event in receiver {
+                handle(event);
+            }
+        })?;
+    Ok(sender)
+}
+
+#[cfg(windows)]
+type ShortcutEvent = (AppHandle, tauri_plugin_global_shortcut::ShortcutState);
+
+#[cfg(windows)]
+pub struct ShortcutQueue {
+    sender: Mutex<Option<mpsc::Sender<ShortcutEvent>>>,
+    accepting: Arc<AtomicBool>,
+}
+
+#[cfg(windows)]
+impl ShortcutQueue {
+    pub fn new() -> std::io::Result<Self> {
+        let accepting = Arc::new(AtomicBool::new(true));
+        let worker_accepting = Arc::clone(&accepting);
+        let sender = spawn_ordered_worker(move |(app, state)| {
+            if worker_accepting.load(Ordering::Acquire) {
+                handle_shortcut(app, state);
+            }
+        })?;
+        Ok(Self {
+            sender: Mutex::new(Some(sender)),
+            accepting,
+        })
+    }
+
+    pub fn stop(&self) {
+        self.accepting.store(false, Ordering::Release);
+        if let Ok(mut sender) = self.sender.lock() {
+            sender.take();
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn enqueue_shortcut(app: &AppHandle, state: tauri_plugin_global_shortcut::ShortcutState) {
+    if let Some(queue) = app.try_state::<ShortcutQueue>() {
+        if let Ok(sender) = queue.sender.lock() {
+            if let Some(sender) = sender.as_ref() {
+                if sender.send((app.clone(), state)).is_err() {
+                    log::warn!("Dock shortcut worker is unavailable");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn configure_monitor(app: &AppHandle) -> Result<(), String> {
     let selected = app
         .store("fxmp-settings.json")
@@ -56,32 +125,29 @@ pub async fn open_dock_settings(_app: AppHandle) -> Result<(), String> {
     tauri_plugin_dock::api::open_settings()
 }
 
-#[cfg(desktop)]
-pub fn handle_shortcut(app: AppHandle, state: tauri_plugin_global_shortcut::ShortcutState) {
-    #[cfg(windows)]
-    {
-        let hold = tauri_plugin_dock::api::is_hold_mode();
-        match (state, hold) {
-            (tauri_plugin_global_shortcut::ShortcutState::Pressed, true) => {
-                let _ = configure_monitor(&app);
-                if let Err(error) = tauri_plugin_dock::api::show() {
-                    log::warn!("Dock shortcut show failed: {error}");
-                }
+#[cfg(windows)]
+fn handle_shortcut(app: AppHandle, state: tauri_plugin_global_shortcut::ShortcutState) {
+    let hold = tauri_plugin_dock::api::is_hold_mode();
+    match (state, hold) {
+        (tauri_plugin_global_shortcut::ShortcutState::Pressed, true) => {
+            let _ = configure_monitor(&app);
+            if let Err(error) = tauri_plugin_dock::api::show() {
+                log::warn!("Dock shortcut show failed: {error}");
             }
-            (tauri_plugin_global_shortcut::ShortcutState::Released, true) => {
-                let _ = tauri_plugin_dock::api::hide();
-            }
-            (tauri_plugin_global_shortcut::ShortcutState::Pressed, false) => {
-                let _ = configure_monitor(&app);
-                if let Err(error) = tauri_plugin_dock::api::toggle() {
-                    log::warn!("Dock shortcut toggle failed: {error}");
-                }
-            }
-            _ => {}
         }
+        (tauri_plugin_global_shortcut::ShortcutState::Released, true) => {
+            if let Err(error) = tauri_plugin_dock::api::hide() {
+                log::warn!("Dock shortcut hide failed: {error}");
+            }
+        }
+        (tauri_plugin_global_shortcut::ShortcutState::Pressed, false) => {
+            let _ = configure_monitor(&app);
+            if let Err(error) = tauri_plugin_dock::api::toggle() {
+                log::warn!("Dock shortcut toggle failed: {error}");
+            }
+        }
+        _ => {}
     }
-    #[cfg(not(windows))]
-    let _ = (app, state);
 }
 
 #[tauri::command]
@@ -109,4 +175,35 @@ pub fn set_dock_shortcut(
     }
     *current = shortcut;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn shortcut_worker_preserves_order() {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (completed_tx, completed_rx) = mpsc::channel();
+        let sender = spawn_ordered_worker(move |pressed: bool| {
+            if pressed {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            }
+            completed_tx.send(pressed).unwrap();
+        })
+        .unwrap();
+
+        // Simulate slow monitor configuration on press, then a quick release.
+        sender.send(true).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        sender.send(false).unwrap();
+        assert!(completed_rx.try_recv().is_err());
+        release_tx.send(()).unwrap();
+
+        assert!(completed_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(!completed_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    }
 }

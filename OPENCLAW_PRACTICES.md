@@ -33,6 +33,14 @@ Les préférences de thème (apparence, style, base neutre, accents, couleurs de
 - Les Gateways WSL, services gérés, connexions distantes, jumelage d'appareils, commandes d'agents, MCP et politiques multi-profils répondent aux fonctions d'assistant d'OpenClaw; FXMP OS n'a pas ces surfaces.
 - Les capacités séparées sont utiles quand une app possède plusieurs WebViews de confiance différente. FXMP OS a deux fenêtres locales; chacune reçoit sa propre capacité étroite.
 
+## Dock natif en processus — PR #79
+
+Le moteur Win32/Direct2D est intégré au runtime Tauri 2 via `tauri-plugin-dock`, verrouillé sur la révision Git `01ba76c20c133f36c947dc3228c5b89bd27ec53a`. Le panneau React de la page Dock lit et écrit les réglages natifs. Seule la capacité locale `main` reçoit `dock:allow-get-settings`, `dock:allow-set-settings`, `dock:allow-set-monitor` et `dialog:allow-open` (sélecteur de dossier); aucune permission Dock ou Dialog n'est ajoutée à l'overlay ou à l'Input Viewer. L'aperçu utilise la commande applicative existante `toggle_dock`. Les appels directs du plugin show/hide/toggle/status et l'ancien panneau natif ne sont pas autorisés à la WebView.
+
+Les événements du raccourci global sont envoyés dans l'ordre à un seul worker natif dédié, hors thread UI; le relâchement ne peut plus dépasser l'appui pendant la configuration du moniteur. La file cesse d'accepter et ignore les événements en attente lors de la demande de sortie. L'arrêt du moteur reste pris en charge par l'intégration native; le délai d'arrêt du bridge et les interactions avec les autres commandes doivent encore être validés sous Windows. L'ancien binaire `dock.exe` et ses sources restent empaquetés/conservés pour un retour arrière, sans bascule automatique en production. Aucun changement de privilège Windows, de shell ou de dépendance JavaScript n'est introduit par ce correctif.
+
+Avant fusion : valider appui/relâchement rapide et mode bascule, persistance, dossier, focus en jeu, moniteurs/DPI, fermeture et Restart Manager, ainsi que les builds NSIS/MSI. La CI de compilation seule ne prouve pas cette parité ni un arrêt borné.
+
 ## Références consultées
 
 - [OpenClaw — application desktop Linux/Tauri](https://github.com/openclaw/openclaw/blob/main/apps/linux/README.md)

@@ -34,11 +34,10 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
-                    let app = app.clone();
-                    let state = event.state;
-                    tauri::async_runtime::spawn(async move {
-                        dock::handle_shortcut(app, state);
-                    });
+                    #[cfg(windows)]
+                    dock::enqueue_shortcut(app, event.state);
+                    #[cfg(not(windows))]
+                    let _ = (app, event);
                 })
                 .build(),
         );
@@ -66,6 +65,8 @@ pub fn run() {
         .setup(move |app| {
             app.manage(commands::system::ResourceMonitor::new().map_err(std::io::Error::other)?);
             app.manage(std::sync::Mutex::new(String::new()));
+            #[cfg(windows)]
+            app.manage(dock::ShortcutQueue::new()?);
             let window_config = app
                 .config()
                 .app
@@ -135,8 +136,18 @@ pub fn run() {
         .expect("error while building Tauri application")
         .run(|app, event| {
             #[cfg(windows)]
-            if matches!(event, tauri::RunEvent::Exit) {
-                let _ = dock::close_dock(app.clone());
+            {
+                if matches!(
+                    event,
+                    tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
+                ) {
+                    if let Some(queue) = app.try_state::<dock::ShortcutQueue>() {
+                        queue.stop();
+                    }
+                }
+                if matches!(event, tauri::RunEvent::Exit) {
+                    let _ = dock::close_dock(app.clone());
+                }
             }
         });
 }
