@@ -4235,7 +4235,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-dock"
 version = "0.1.0"
-source = "git+https://github.com/Mesrine67/tauri-plugin-dock?rev=01ba76c20c133f36c947dc3228c5b89bd27ec53a#01ba76c20c133f36c947dc3228c5b89bd27ec53a"
+source = "git+https://github.com/Mesrine67/tauri-plugin-dock?rev=535b4187106e89959029b9924ded39905063a194#535b4187106e89959029b9924ded39905063a194"
 dependencies = [
  "cc",
  "serde",

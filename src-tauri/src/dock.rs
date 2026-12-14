@@ -26,6 +26,41 @@ fn spawn_ordered_worker<T: Send + 'static>(
     Ok(sender)
 }
 
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+enum ShortcutAction {
+    Show,
+    Hide,
+    Toggle,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct ShortcutTracker {
+    pressed_hold_mode: Option<bool>,
+}
+
+#[cfg(any(windows, test))]
+impl ShortcutTracker {
+    fn next(&mut self, pressed: bool, hold_mode: bool) -> Option<ShortcutAction> {
+        if pressed {
+            if self.pressed_hold_mode.is_some() {
+                return None;
+            }
+            self.pressed_hold_mode = Some(hold_mode);
+            Some(if hold_mode {
+                ShortcutAction::Show
+            } else {
+                ShortcutAction::Toggle
+            })
+        } else if self.pressed_hold_mode.take() == Some(true) {
+            Some(ShortcutAction::Hide)
+        } else {
+            None
+        }
+    }
+}
+
 #[cfg(windows)]
 type ShortcutEvent = (AppHandle, tauri_plugin_global_shortcut::ShortcutState);
 
@@ -40,9 +75,10 @@ impl ShortcutQueue {
     pub fn new() -> std::io::Result<Self> {
         let accepting = Arc::new(AtomicBool::new(true));
         let worker_accepting = Arc::clone(&accepting);
+        let mut tracker = ShortcutTracker::default();
         let sender = spawn_ordered_worker(move |(app, state)| {
             if worker_accepting.load(Ordering::Acquire) {
-                handle_shortcut(app, state);
+                handle_shortcut(app, state, &mut tracker);
             }
         })?;
         Ok(Self {
@@ -104,8 +140,12 @@ fn configure_monitor(app: &AppHandle) -> Result<(), String> {
 pub async fn toggle_dock(app: AppHandle) -> Result<(), String> {
     #[cfg(windows)]
     {
-        configure_monitor(&app)?;
-        tauri_plugin_dock::api::toggle()
+        tauri::async_runtime::spawn_blocking(move || {
+            configure_monitor(&app)?;
+            tauri_plugin_dock::api::toggle()
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
     #[cfg(not(windows))]
     {
@@ -126,27 +166,25 @@ pub async fn open_dock_settings(_app: AppHandle) -> Result<(), String> {
 }
 
 #[cfg(windows)]
-fn handle_shortcut(app: AppHandle, state: tauri_plugin_global_shortcut::ShortcutState) {
-    let hold = tauri_plugin_dock::api::is_hold_mode();
-    match (state, hold) {
-        (tauri_plugin_global_shortcut::ShortcutState::Pressed, true) => {
-            let _ = configure_monitor(&app);
-            if let Err(error) = tauri_plugin_dock::api::show() {
-                log::warn!("Dock shortcut show failed: {error}");
-            }
+fn handle_shortcut(
+    app: AppHandle,
+    state: tauri_plugin_global_shortcut::ShortcutState,
+    tracker: &mut ShortcutTracker,
+) {
+    let pressed = matches!(state, tauri_plugin_global_shortcut::ShortcutState::Pressed);
+    let hold_mode = pressed && tauri_plugin_dock::api::is_hold_mode();
+    let Some(action) = tracker.next(pressed, hold_mode) else {
+        return;
+    };
+    let result = match action {
+        ShortcutAction::Show => configure_monitor(&app).and_then(|_| tauri_plugin_dock::api::show()),
+        ShortcutAction::Hide => tauri_plugin_dock::api::hide(),
+        ShortcutAction::Toggle => {
+            configure_monitor(&app).and_then(|_| tauri_plugin_dock::api::toggle())
         }
-        (tauri_plugin_global_shortcut::ShortcutState::Released, true) => {
-            if let Err(error) = tauri_plugin_dock::api::hide() {
-                log::warn!("Dock shortcut hide failed: {error}");
-            }
-        }
-        (tauri_plugin_global_shortcut::ShortcutState::Pressed, false) => {
-            let _ = configure_monitor(&app);
-            if let Err(error) = tauri_plugin_dock::api::toggle() {
-                log::warn!("Dock shortcut toggle failed: {error}");
-            }
-        }
-        _ => {}
+    };
+    if let Err(error) = result {
+        log::warn!("Dock shortcut {action:?} failed: {error}");
     }
 }
 
@@ -181,6 +219,27 @@ pub fn set_dock_shortcut(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn release_uses_mode_at_press_even_if_settings_change() {
+        let mut tracker = ShortcutTracker::default();
+        assert_eq!(tracker.next(true, true), Some(ShortcutAction::Show));
+        assert_eq!(tracker.next(false, false), Some(ShortcutAction::Hide));
+        assert_eq!(tracker.next(true, false), Some(ShortcutAction::Toggle));
+        assert_eq!(tracker.next(false, true), None);
+    }
+
+    #[test]
+    fn repeated_press_does_not_toggle_or_show_twice() {
+        let mut tracker = ShortcutTracker::default();
+        assert_eq!(tracker.next(false, true), None);
+        assert_eq!(tracker.next(true, false), Some(ShortcutAction::Toggle));
+        assert_eq!(tracker.next(true, true), None);
+        assert_eq!(tracker.next(false, true), None);
+        assert_eq!(tracker.next(true, true), Some(ShortcutAction::Show));
+        assert_eq!(tracker.next(true, false), None);
+        assert_eq!(tracker.next(false, false), Some(ShortcutAction::Hide));
+    }
 
     #[test]
     fn shortcut_worker_preserves_order() {

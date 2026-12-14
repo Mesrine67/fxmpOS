@@ -137,16 +137,12 @@ pub fn run() {
         .run(|app, event| {
             #[cfg(windows)]
             {
-                if matches!(
-                    event,
-                    tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit
-                ) {
+                // ExitRequested can be prevented. Only stop the host queue on
+                // confirmed exit; the plugin owns terminal native shutdown.
+                if matches!(event, tauri::RunEvent::Exit) {
                     if let Some(queue) = app.try_state::<dock::ShortcutQueue>() {
                         queue.stop();
                     }
-                }
-                if matches!(event, tauri::RunEvent::Exit) {
-                    let _ = dock::close_dock(app.clone());
                 }
             }
         });
