@@ -1,133 +1,192 @@
 use crate::commands::display::monitor_identifier;
-use std::process::Command;
-#[cfg(windows)]
-use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_global_shortcut::GlobalShortcutExt;
 use tauri_plugin_store::StoreExt;
 
+#[cfg(any(windows, test))]
+use std::sync::mpsc;
 #[cfg(windows)]
-use std::os::windows::process::CommandExt;
+use std::sync::{
+    Arc, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
 
-#[cfg(windows)]
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+#[cfg(any(windows, test))]
+fn spawn_ordered_worker<T: Send + 'static>(
+    mut handle: impl FnMut(T) + Send + 'static,
+) -> std::io::Result<mpsc::Sender<T>> {
+    let (sender, receiver) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("dock-shortcuts".into())
+        .spawn(move || {
+            for event in receiver {
+                handle(event);
+            }
+        })?;
+    Ok(sender)
+}
 
-// Record launch attempts before spawning so shutdown also handles startup races.
-#[cfg(windows)]
-static DOCK_LAUNCH_REQUESTED: AtomicBool = AtomicBool::new(false);
+#[cfg(any(windows, test))]
+#[derive(Debug, PartialEq, Eq)]
+enum ShortcutAction {
+    Show,
+    Hide,
+    Toggle,
+}
 
-#[tauri::command]
-pub async fn toggle_dock(app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
-    return launch_native_dock(&app, "--fxmp-toggle");
+#[cfg(any(windows, test))]
+#[derive(Default)]
+struct ShortcutTracker {
+    pressed_hold_mode: Option<bool>,
+}
 
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        Err("Le dock Dock natif est disponible dans la version Windows.".to_owned())
+#[cfg(any(windows, test))]
+impl ShortcutTracker {
+    fn next(&mut self, pressed: bool, hold_mode: bool) -> Option<ShortcutAction> {
+        if pressed {
+            if self.pressed_hold_mode.is_some() {
+                return None;
+            }
+            self.pressed_hold_mode = Some(hold_mode);
+            Some(if hold_mode {
+                ShortcutAction::Show
+            } else {
+                ShortcutAction::Toggle
+            })
+        } else if self.pressed_hold_mode.take() == Some(true) {
+            Some(ShortcutAction::Hide)
+        } else {
+            None
+        }
     }
 }
 
 #[cfg(windows)]
-fn launch_native_dock(app: &AppHandle, action: &str) -> Result<(), String> {
-    let executable = native_dock_path(app)?;
-    let mut command = Command::new(executable);
-    command.arg("--fxmp-mode").arg(action);
+type ShortcutEvent = (AppHandle, tauri_plugin_global_shortcut::ShortcutState);
 
-    let selected_id = app
+#[cfg(windows)]
+pub struct ShortcutQueue {
+    sender: Mutex<Option<mpsc::Sender<ShortcutEvent>>>,
+    accepting: Arc<AtomicBool>,
+}
+
+#[cfg(windows)]
+impl ShortcutQueue {
+    pub fn new() -> std::io::Result<Self> {
+        let accepting = Arc::new(AtomicBool::new(true));
+        let worker_accepting = Arc::clone(&accepting);
+        let mut tracker = ShortcutTracker::default();
+        let sender = spawn_ordered_worker(move |(app, state)| {
+            if worker_accepting.load(Ordering::Acquire) {
+                handle_shortcut(app, state, &mut tracker);
+            }
+        })?;
+        Ok(Self {
+            sender: Mutex::new(Some(sender)),
+            accepting,
+        })
+    }
+
+    pub fn stop(&self) {
+        self.accepting.store(false, Ordering::Release);
+        if let Ok(mut sender) = self.sender.lock() {
+            sender.take();
+        }
+    }
+}
+
+#[cfg(windows)]
+pub fn enqueue_shortcut(app: &AppHandle, state: tauri_plugin_global_shortcut::ShortcutState) {
+    if let Some(queue) = app.try_state::<ShortcutQueue>() {
+        if let Ok(sender) = queue.sender.lock() {
+            if let Some(sender) = sender.as_ref() {
+                if sender.send((app.clone(), state)).is_err() {
+                    log::warn!("Dock shortcut worker is unavailable");
+                }
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn configure_monitor(app: &AppHandle) -> Result<(), String> {
+    let selected = app
         .store("fxmp-settings.json")
         .ok()
         .and_then(|store| store.get("dockMonitorId"))
         .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_else(|| "primary".to_owned());
-    let available = app
-        .available_monitors()
-        .map_err(|error| format!("Impossible de détecter les écrans : {error}"))?;
+        .unwrap_or_else(|| "primary".into());
+
+    let available = app.available_monitors().map_err(|e| e.to_string())?;
     let primary = app
         .primary_monitor()
-        .map_err(|error| format!("Impossible d’identifier l’écran principal : {error}"))?
+        .map_err(|e| e.to_string())?
         .as_ref()
         .map(monitor_identifier)
-        .unwrap_or_else(|| "primary".to_owned());
-    let monitor_id = if selected_id == "primary"
+        .unwrap_or_else(|| "primary".into());
+    let monitor = if selected == "primary"
         || available
             .iter()
-            .any(|monitor| monitor_identifier(monitor) == selected_id)
+            .any(|item| monitor_identifier(item) == selected)
     {
-        selected_id
+        selected
     } else {
         primary
     };
-    command.arg(format!("--fxmp-monitor={monitor_id}"));
+    tauri_plugin_dock::api::set_monitor(&monitor)
+}
 
-    command.creation_flags(CREATE_NO_WINDOW);
-    DOCK_LAUNCH_REQUESTED.store(true, Ordering::Release);
-    match command.spawn() {
-        Ok(_) => Ok(()),
-        Err(error) => {
-            DOCK_LAUNCH_REQUESTED.store(false, Ordering::Release);
-            Err(format!("Impossible de démarrer le dock Dock : {error}"))
-        }
+#[tauri::command]
+pub async fn toggle_dock(app: AppHandle) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        tauri::async_runtime::spawn_blocking(move || {
+            configure_monitor(&app)?;
+            tauri_plugin_dock::api::toggle()
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
+    #[cfg(not(windows))]
+    {
+        let _ = app;
+        Err("Le dock natif est disponible uniquement sur Windows".into())
+    }
+}
+
+#[tauri::command]
+pub fn close_dock(_app: AppHandle) -> Result<(), String> {
+    tauri_plugin_dock::api::close()
+}
+
+/// Transitional compatibility API; the FXMP settings UI no longer calls this.
+#[tauri::command]
+pub async fn open_dock_settings(_app: AppHandle) -> Result<(), String> {
+    tauri_plugin_dock::api::open_settings()
 }
 
 #[cfg(windows)]
-fn native_dock_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
-    let bundled = app
-        .path()
-        .resource_dir()
-        .map_err(|error| format!("Impossible de localiser les ressources : {error}"))?
-        .join("third-party/dock/build/Release/dock.exe");
-    if bundled.is_file() {
-        return Ok(bundled);
-    }
-
-    let development = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("third-party/dock/build/Release/dock.exe");
-    development
-        .is_file()
-        .then_some(development)
-        .ok_or_else(|| "Dock n’est pas compilé. Reconstruisez l’application Windows.".to_owned())
-}
-
-#[tauri::command]
-pub fn close_dock(app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        // No dock was launched by this FXMP process: do not invoke the helper,
-        // which otherwise waits up to 30 seconds for a nonexistent mutex.
-        if !DOCK_LAUNCH_REQUESTED.load(Ordering::Acquire) {
-            return Ok(());
+fn handle_shortcut(
+    app: AppHandle,
+    state: tauri_plugin_global_shortcut::ShortcutState,
+    tracker: &mut ShortcutTracker,
+) {
+    let pressed = matches!(state, tauri_plugin_global_shortcut::ShortcutState::Pressed);
+    let hold_mode = pressed && tauri_plugin_dock::api::is_hold_mode();
+    let Some(action) = tracker.next(pressed, hold_mode) else {
+        return;
+    };
+    let result = match action {
+        ShortcutAction::Show => {
+            configure_monitor(&app).and_then(|_| tauri_plugin_dock::api::show())
         }
-        let executable = native_dock_path(&app)?;
-        let status = Command::new(executable)
-            .args(["--fxmp-mode", "--fxmp-exit"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .status()
-            .map_err(|error| format!("Impossible d’arrêter le dock Dock : {error}"))?;
-        if !status.success() {
-            return Err("Le processus Dock n’a pas pu se fermer correctement.".to_owned());
+        ShortcutAction::Hide => tauri_plugin_dock::api::hide(),
+        ShortcutAction::Toggle => {
+            configure_monitor(&app).and_then(|_| tauri_plugin_dock::api::toggle())
         }
-        DOCK_LAUNCH_REQUESTED.store(false, Ordering::Release);
-        return Ok(());
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        Ok(())
-    }
-}
-
-#[tauri::command]
-pub async fn open_dock_settings(app: AppHandle) -> Result<(), String> {
-    #[cfg(windows)]
-    return launch_native_dock(&app, "--fxmp-settings");
-
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        Err("Les réglages Dock natifs sont disponibles dans la version Windows.".to_owned())
+    };
+    if let Err(error) = result {
+        log::warn!("Dock shortcut {action:?} failed: {error}");
     }
 }
 
@@ -143,20 +202,75 @@ pub fn set_dock_shortcut(
     if *current == shortcut {
         return Ok(());
     }
-
     app.global_shortcut()
         .register(shortcut.as_str())
-        .map_err(|error| format!("Ce raccourci ne peut pas être enregistré : {error}"))?;
-
+        .map_err(|e| format!("Ce raccourci ne peut pas être enregistré : {e}"))?;
     if !current.is_empty() {
         if let Err(error) = app.global_shortcut().unregister(current.as_str()) {
             let _ = app.global_shortcut().unregister(shortcut.as_str());
             return Err(format!(
-                "Impossible de remplacer l’ancien raccourci : {error}"
+                "Impossible de remplacer l'ancien raccourci : {error}"
             ));
         }
     }
-
+    // Unregistering the old shortcut can suppress its physical release.
+    // End the previous hold in the same FIFO before using the replacement.
+    #[cfg(windows)]
+    if !current.is_empty() {
+        enqueue_shortcut(&app, tauri_plugin_global_shortcut::ShortcutState::Released);
+    }
     *current = shortcut;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn release_uses_mode_at_press_even_if_settings_change() {
+        let mut tracker = ShortcutTracker::default();
+        assert_eq!(tracker.next(true, true), Some(ShortcutAction::Show));
+        assert_eq!(tracker.next(false, false), Some(ShortcutAction::Hide));
+        assert_eq!(tracker.next(true, false), Some(ShortcutAction::Toggle));
+        assert_eq!(tracker.next(false, true), None);
+    }
+
+    #[test]
+    fn repeated_press_does_not_toggle_or_show_twice() {
+        let mut tracker = ShortcutTracker::default();
+        assert_eq!(tracker.next(false, true), None);
+        assert_eq!(tracker.next(true, false), Some(ShortcutAction::Toggle));
+        assert_eq!(tracker.next(true, true), None);
+        assert_eq!(tracker.next(false, true), None);
+        assert_eq!(tracker.next(true, true), Some(ShortcutAction::Show));
+        assert_eq!(tracker.next(true, false), None);
+        assert_eq!(tracker.next(false, false), Some(ShortcutAction::Hide));
+    }
+
+    #[test]
+    fn shortcut_worker_preserves_order() {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (completed_tx, completed_rx) = mpsc::channel();
+        let sender = spawn_ordered_worker(move |pressed: bool| {
+            if pressed {
+                entered_tx.send(()).unwrap();
+                release_rx.recv().unwrap();
+            }
+            completed_tx.send(pressed).unwrap();
+        })
+        .unwrap();
+
+        // Simulate slow monitor configuration on press, then a quick release.
+        sender.send(true).unwrap();
+        entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        sender.send(false).unwrap();
+        assert!(completed_rx.try_recv().is_err());
+        release_tx.send(()).unwrap();
+
+        assert!(completed_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+        assert!(!completed_rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    }
 }

@@ -78,6 +78,9 @@ jobs:
       - name: Check Rust compilation
         run: cargo check --locked --manifest-path src-tauri/Cargo.toml
 
+      - name: Test Dock shortcut ordering and mode transitions
+        run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib dock::tests
+
   rust-msrv:
     if: ${{ github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.user.login == 'Mesrine67' && github.event.pull_request.head.repo.full_name == github.repository) }}
     runs-on: [self-hosted, Windows, X64, fxmpos-ci]
