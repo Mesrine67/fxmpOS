@@ -17,7 +17,8 @@ Cette liste suit les travaux non encore validés. Elle n'indique pas qu'une fonc
 - [ ] Maintenir la CI frontend (TypeScript et Next.js), la CI Rust Windows stable/MSRV et les vérifications de sécurité.
 - [ ] Vérifier le manifeste `latest.json`, les signatures Minisign et les SHA-256 des MSI/NSIS avant chaque publication.
 - [ ] Garder les versions `package.json`, `src-tauri/tauri.conf.json`, `src-tauri/Cargo.toml` et `src-tauri/Cargo.lock` synchronisées.
-- [ ] Limiter le runner CI Windows local aux branches approuvées, sans exécuter directement les PR externes ni les branches Dependabot.
+- [x] Au 22/12 : runner Windows x64 dédié de nouveau enregistré et en ligne (`fxmpos-ci`), approbation obligatoire de tous les forks externes.
+- [ ] Limiter en permanence le runner CI Windows local aux branches approuvées, sans exécuter directement les PR externes ni les branches Dependabot. Confirmer les checks des nouveaux candidats ; un runner en ligne n'est pas une CI verte.
 
 ## Suivi distinct
 
@@ -30,7 +31,7 @@ Voir aussi `AGENTS.md`, `UPDATE.md` et `TAURI_PLUGIN_REVIEW.md` pour les contrai
 
 Voir [DESKTOP-PERFORMANCE-ROADMAP.md](DESKTOP-PERFORMANCE-ROADMAP.md) pour les tickets, références, états par SHA et priorités de démarrage, monitoring, overlay, Dock et CI. Le [protocole de validation](DESKTOP-PERFORMANCE-VALIDATION.md) fixe les scénarios et les preuves à consigner. Les budgets sont des propositions, non des mesures acquises.
 
-- [ ] #107 : qualifier les six PR Dependabot ouvertes à CI skipped sur environnement approuvé, par lots séparés.
+- [ ] #107 : qualifier les sept PR Dependabot ouvertes (instantané du 22/12) à CI skipped sur environnement approuvé, par lots séparés ; réexaminer #102/#115 ensemble et ne pas fusionner de migrations majeures Windows sans validation native.
 - [ ] #104 : readiness, démarrage interactif/background et récupération.
 - [ ] #105 : collecteur compact/détaillé, cadence, single-flight et soak.
 - [ ] #106 : isolation des surfaces, pause et validation multi-écrans.

@@ -1,11 +1,11 @@
 # Roadmap technique Desktop FXMP OS
 
-Audit initial : 12 décembre 2026. Mise à jour : 14 décembre 2026.
+Audit initial : 12 décembre 2026. Mise à jour : 22 décembre 2026 (inventaire avant intégration des PR).
 Base vérifiée : [4146683](https://github.com/Mesrine67/fxmpOS/tree/4146683aa6f0a5d93f9ed8b5676ec60719e6862a) (0.0.52, Tauri 2, Next.js static export, React, Rust et Dock externe). Cette PR #109 reste documentaire : aucun changement de runtime, de permissions, de dépendances ou de release.
 
 ## État et responsabilités
 
-| Priorité | Ticket propriétaire | État au 14/12 | Prochain livrable |
+| Priorité | Ticket propriétaire | État au 22/12 | Prochain livrable |
 |---|---|---|---|
 | P0 | [#104](https://github.com/Mesrine67/fxmpOS/issues/104) — Startup | À réaliser | État Rust de readiness, lancement interactif/background et récupération, mesures A/B |
 | P0 | [#107](https://github.com/Mesrine67/fxmpOS/issues/107) — CI/distribution | À réaliser | Preuves par SHA, tests ciblés, validation installateurs et cohérence version |
@@ -22,22 +22,24 @@ Un ticket ouvert n'est pas une fonctionnalité livrée. Une CI verte ne démontr
 - **Monitoring (#105)** : [system.rs](../src-tauri/src/commands/system.rs) possède déjà un ResourceMonitor partagé (System et NetworkRateSampler). Les échantillons détaillés rafraîchissent CPU, mémoire, processus et GPU ; le snapshot overlay utilise une collecte mémoire distincte. Séparer la demande compacte de la demande détaillée sans multiplier les collecteurs. Ne pas modifier le contrat des 50 processus, de l'historique CPU/RAM borné à 7 jours ou des valeurs inconnues.
 - **Surfaces (#106)** : [layout.tsx](../app/layout.tsx) monte ThemeProvider et AppRuntimeShell pour toutes les routes ; [app-runtime-shell.tsx](../components/app-runtime-shell.tsx) compose updater, navigation, raccourcis et bootstrap overlay. L'[updater](../components/updater-provider.tsx), le [bootstrap overlay](../components/overlay-bootstrap.tsx) et les [raccourcis](../components/keyboard-shortcuts-runtime.tsx) possèdent déjà des gardes main ; ne pas présenter leurs effets natifs comme actifs sur les autres fenêtres sans mesure. Évaluer le coût des providers et subscriptions eux-mêmes, conserver le thème partagé. [overlay.rs](../src-tauri/src/commands/overlay.rs) traite déjà placement physique, clamp et fallback ; ne pas réimplémenter le drag.
 - **Dock (#79)** : [dock.rs](../src-tauri/src/dock.rs) dans main lance encore le helper par spawn et utilise status synchrone pour fermer. La migration est exclusivement portée par #79. Le prototype in-process n'est pas le comportement publié de main.
-- **CI (#107)** : [ci.yml](../.github/workflows/ci.yml) réserve les jobs natifs aux PR de Mesrine67 issues du même dépôt et aux push main, sur runner fxmpos-ci. Les checks ignorés ne valent pas une réussite ; ne pas ouvrir ce runner à des PR externes ni exécuter leur code avec pull_request_target. Le User-Agent main contient encore 0.0.10-dev et le README annonce 0.0.44, alors que le manifeste Cargo/Tauri est en 0.0.52. Traiter ces écarts dans #107 et non dans la présente PR.
+- **CI (#107)** : [ci.yml](../.github/workflows/ci.yml) réserve les jobs natifs aux PR de Mesrine67 issues du même dépôt et aux push main, sur runner fxmpos-ci. Les checks ignorés ne valent pas une réussite ; ne pas ouvrir ce runner à des PR externes ni exécuter leur code avec pull_request_target. Au 22/12, le runner Windows x64 dédié `FXMP-OS-Windows-CI` est de nouveau enregistré et en ligne avec le label `fxmpos-ci`, et les workflows de tous les forks externes requièrent une autorisation (politique `all_external_contributors`). Ne pas approuver une exécution de code externe sur ce PC. Aucun job de ce lot n'est encore validé par le seul réenregistrement. Le User-Agent main contient encore 0.0.10-dev et le README annonce 0.0.44, alors que le manifeste Cargo/Tauri et la [dernière release publique v0.0.52](https://github.com/Mesrine67/fxmpOS/releases/tag/v0.0.52) correspondent à 0.0.52. Traiter ces écarts dans #107 et non dans la présente PR.
 
-## État des PR et preuves disponibles (instantané du 14/12)
+## État des PR et preuves disponibles (instantané du 22/12)
 
 | PR | SHA examiné | Statut observé | Suite |
 |---|---|---|---|
-| [#79](https://github.com/Mesrine67/fxmpOS/pull/79) | [19c9f45](https://github.com/Mesrine67/fxmpOS/commit/19c9f45be53c47ea1ce356fb6207b27679512841) | Brouillon, sans conflit ; [CI en attente](https://github.com/Mesrine67/fxmpOS/actions/runs/49212698384) | Valider hôte et parcours natifs |
+| [#79](https://github.com/Mesrine67/fxmpOS/pull/79) | [19c9f45](https://github.com/Mesrine67/fxmpOS/commit/19c9f45be53c47ea1ce356fb6207b27679512841) | Brouillon, en retard sur main ; [CI annulée](https://github.com/Mesrine67/fxmpOS/actions/runs/49212698384) | Valider hôte et parcours natifs |
 | [#95](https://github.com/Mesrine67/fxmpOS/pull/95) | 89bad28 | Fusionnée ; [CI réussie](https://github.com/Mesrine67/fxmpOS/actions/runs/44866276638) | Garder #7 ouvert jusqu'à validation complète Linux |
-| [#101](https://github.com/Mesrine67/fxmpOS/pull/101) | 02b572e | Sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/49141261723) | Lot npm isolé |
-| [#102](https://github.com/Mesrine67/fxmpOS/pull/102) | 46e114c | Sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/48700239680) | Cross-spawn ; vérifier recouvrement du lockfile npm |
+| [#101](https://github.com/Mesrine67/fxmpOS/pull/101) | 02b572e | Fermée sans fusion ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/49141261723) | #115 est le nouveau lot npm à examiner |
+| [#102](https://github.com/Mesrine67/fxmpOS/pull/102) | 46e114c | Ouverte, en retard sur main ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/48700239680) | Cross-spawn ; vérifier recouvrement du lockfile npm |
 | [#103](https://github.com/Mesrine67/fxmpOS/pull/103) | 72e6f1b | Sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/48887869422) | Cookie ; contrôler recouvrement Cargo |
 | [#111](https://github.com/Mesrine67/fxmpOS/pull/111) | f4e5748 | Sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/49141063914) | Lot Cargo mineur/patch |
 | [#112](https://github.com/Mesrine67/fxmpOS/pull/112) | 2fb1b92 | Sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/49141074159) | Windows API ; qualifier migration séparément |
 | [#113](https://github.com/Mesrine67/fxmpOS/pull/113) | 1df4abd | Sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/49141079710) | Windows-sys ; qualifier migration séparément |
+| [#114](https://github.com/Mesrine67/fxmpOS/pull/114) | b08b533 | Ouverte, sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/50657252354) | Action Tauri 1.0.1 ; vérifier la révision épinglée et le contrat de release sans publier |
+| [#115](https://github.com/Mesrine67/fxmpOS/pull/115) | 0c2945d | Ouverte, sans conflit ; [CI skipped](https://github.com/Mesrine67/fxmpOS/actions/runs/50657457380) | Lot npm mineur/patch ; vérifier le recouvrement avec #102 |
 
-La [CI initiale de #109](https://github.com/Mesrine67/fxmpOS/actions/runs/49015340713) et la [CI push de la base](https://github.com/Mesrine67/fxmpOS/actions/runs/48887554940) ont été annulées. Recontrôler le SHA exact de chaque PR après toute modification ou synchronisation.
+La [CI initiale de #109](https://github.com/Mesrine67/fxmpOS/actions/runs/49015340713), la [CI du head ab30957](https://github.com/Mesrine67/fxmpOS/actions/runs/49215512331) et la [CI push de la base](https://github.com/Mesrine67/fxmpOS/actions/runs/48887554940) ont été annulées. Sept PR Dependabot restent ouvertes au moment de ce relevé ; leurs checks ignorés ne démontrent pas la compatibilité. Recontrôler le SHA exact de chaque PR après toute modification ou synchronisation.
 
 ### Preuve Dock disponible
 
