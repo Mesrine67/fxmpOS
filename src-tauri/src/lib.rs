@@ -34,14 +34,10 @@ pub fn run() {
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _shortcut, event| {
-                    if event.state == tauri_plugin_global_shortcut::ShortcutState::Pressed {
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(error) = dock::toggle_dock(app).await {
-                                log::error!("failed to toggle dock from global shortcut: {error}");
-                            }
-                        });
-                    }
+                    #[cfg(windows)]
+                    dock::enqueue_shortcut(app, event.state);
+                    #[cfg(not(windows))]
+                    let _ = (app, event);
                 })
                 .build(),
         );
@@ -58,6 +54,8 @@ pub fn run() {
                 ])
                 .build(),
         )
+        .plugin(tauri_plugin_dock::init())
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_store::Builder::new().build())
@@ -67,6 +65,8 @@ pub fn run() {
         .setup(move |app| {
             app.manage(commands::system::ResourceMonitor::new().map_err(std::io::Error::other)?);
             app.manage(std::sync::Mutex::new(String::new()));
+            #[cfg(windows)]
+            app.manage(dock::ShortcutQueue::new()?);
             let window_config = app
                 .config()
                 .app
@@ -136,8 +136,14 @@ pub fn run() {
         .expect("error while building Tauri application")
         .run(|app, event| {
             #[cfg(windows)]
-            if matches!(event, tauri::RunEvent::Exit) {
-                let _ = dock::close_dock(app.clone());
+            {
+                // ExitRequested can be prevented. Only stop the host queue on
+                // confirmed exit; the plugin owns terminal native shutdown.
+                if matches!(event, tauri::RunEvent::Exit) {
+                    if let Some(queue) = app.try_state::<dock::ShortcutQueue>() {
+                        queue.stop();
+                    }
+                }
             }
         });
 }
