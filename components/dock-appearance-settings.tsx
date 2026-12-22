@@ -23,6 +23,7 @@ import {
   type DockSettings,
 } from "@/lib/dock-native-settings"
 import { getDockShortcut } from "@/lib/dock-shortcut"
+import { createDockOperationGate } from "@/lib/dock-operation-gate"
 
 type Display = { id: string; name: string | null; width: number; height: number; primary: boolean }
 
@@ -57,9 +58,8 @@ export function DockAppearanceSettings() {
   const [settings, setSettings] = useState<DockSettings>(DEFAULT_DOCK_SETTINGS)
   const [original, setOriginal] = useState<DockSettings>(DEFAULT_DOCK_SETTINGS)
   const [loaded, setLoaded] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [picking, setPicking] = useState(false)
-  const [previewBusy, setPreviewBusy] = useState(false)
+  const [gate] = useState(createDockOperationGate)
+  const [operation, setOperation] = useState<"save" | "folder" | "preview" | "monitor" | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [monitorId, setMonitorId] = useState(DEFAULT_DOCK_MONITOR_ID)
@@ -92,7 +92,16 @@ export function DockAppearanceSettings() {
     return () => { alive = false }
   }, [runtime])
 
-  const usable = runtime === true && loaded && !saving
+  const usable = runtime === true && loaded && operation === null
+  const begin = (kind: Exclude<typeof operation, null>) => {
+    if (!usable || !gate.tryEnter()) return false
+    setOperation(kind)
+    return true
+  }
+  const finish = () => {
+    gate.leave()
+    setOperation(null)
+  }
   const changed = JSON.stringify(settings) !== JSON.stringify(original)
   const update = <K extends keyof DockSettings>(key: K, value: DockSettings[K]) => {
     setSettings(previous => ({ ...previous, [key]: value }))
@@ -101,7 +110,7 @@ export function DockAppearanceSettings() {
   }
 
   const chooseFolder = async () => {
-    setPicking(true)
+    if (!begin("folder")) return
     setError(null)
     try {
       const result = await open({ directory: true, multiple: false, defaultPath: settings.folder || undefined })
@@ -109,11 +118,12 @@ export function DockAppearanceSettings() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setPicking(false)
+      finish()
     }
   }
 
   const chooseMonitor = async (id: string) => {
+    if (id === monitorId || !begin("monitor")) return
     const previous = monitorId
     setMonitorId(id)
     setError(null)
@@ -124,11 +134,12 @@ export function DockAppearanceSettings() {
       setMonitorId(previous)
       await setDockMonitorId(previous).catch(() => undefined)
       setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      finish()
     }
   }
 
-  const save = async (): Promise<boolean> => {
-    setSaving(true)
+  const persistSettings = async (): Promise<boolean> => {
     setNotice(null)
     setError(null)
     try {
@@ -139,20 +150,26 @@ export function DockAppearanceSettings() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
       return false
+    }
+  }
+  const save = async () => {
+    if (!begin("save")) return
+    try {
+      await persistSettings()
     } finally {
-      setSaving(false)
+      finish()
     }
   }
   const preview = async () => {
-    setPreviewBusy(true)
+    if (!begin("preview")) return
     setError(null)
     try {
-      if (changed && !(await save())) return
+      if (changed && !(await persistSettings())) return
       await invoke("toggle_dock")
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     } finally {
-      setPreviewBusy(false)
+      finish()
     }
   }
 
@@ -163,8 +180,8 @@ export function DockAppearanceSettings() {
         <p className="mt-1 text-sm text-muted-foreground">Tous les réglages sont directement dans FXMP OS et synchronisés avec le moteur natif.</p>
       </div>
       <div className="flex items-center gap-2">
-        <Button variant="outline" disabled={!usable || previewBusy} onClick={() => void preview()}><Eye className="size-4" /> Aperçu</Button>
-        <Button disabled={!usable || !changed} onClick={() => void save()}><Save className="size-4" /> {saving ? "Enregistrement…" : "Appliquer"}</Button>
+        <Button variant="outline" disabled={!usable} onClick={() => void preview()}><Eye className="size-4" /> Aperçu</Button>
+        <Button disabled={!usable || !changed} onClick={() => void save()}><Save className="size-4" /> {operation === "save" ? "Enregistrement…" : "Appliquer"}</Button>
       </div>
     </div>
     {error && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
@@ -181,7 +198,7 @@ export function DockAppearanceSettings() {
             <div className="flex gap-2">
               <Input aria-label="Chemin du dossier" value={settings.folder} disabled={!usable}
                 placeholder="Bureau Windows par défaut" onChange={event => update("folder", event.currentTarget.value)} />
-              <Button variant="outline" disabled={!usable || picking} onClick={() => void chooseFolder()}>
+              <Button variant="outline" disabled={!usable} onClick={() => void chooseFolder()}>
                 Parcourir…
               </Button>
             </div>

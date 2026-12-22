@@ -42,6 +42,9 @@ jobs:
       - name: Check TypeScript
         run: pnpm typecheck
 
+      - name: Test Dock settings request exclusion
+        run: node --test scripts/dock-operation-gate.test.mjs
+
       - name: Build frontend
         run: pnpm build
 
